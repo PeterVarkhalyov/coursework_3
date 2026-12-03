@@ -1,6 +1,8 @@
 """Сбор данных о самолётах для выбранных стран."""
 
 from src.api import AbstractAircraftAPI, AbstractAPIClient, AbstractCountryAPI, APIError, NominatimAPI, OpenSkyAPI
+from src.database import DBProcessing, DBSettings
+from src.dbtables import DBTables
 from src.interfaces import AircraftProvider, CountryProvider
 from src.models import (
     AircraftState,
@@ -19,6 +21,9 @@ __all__ = [
     "BoundingBox",
     "CountryCoordinates",
     "CountryProvider",
+    "DBTables",
+    "DBProcessing",
+    "DBSettings",
     "PyCountryData",
     "NominatimAPI",
     "OpenSkyAPI",
