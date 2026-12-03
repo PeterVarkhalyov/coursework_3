@@ -124,7 +124,7 @@ def test_get_selected_countries(tables: DBTables, active_only: bool) -> None:
     """Список выбранных стран поддерживает фильтр и преобразование времени."""
 
     created_at = datetime(2026, 12, 3, 10, 30, tzinfo=timezone.utc)
-    connection, cursor = mock_connection(fetchall=[(1, "FR", "France", True, created_at)])
+    connection, cursor = mock_connection(fetchall=[(1, "FR", "France", True, "DONE", created_at, "46.0", "2.0")])
 
     result = tables.get_selected_countries(connection, active_only=active_only)
 
@@ -134,10 +134,15 @@ def test_get_selected_countries(tables: DBTables, active_only: bool) -> None:
             "alpha_2": "FR",
             "country_name": "France",
             "active": True,
+            "status": "DONE",
             "created_at": created_at,
+            "latitude": 46.0,
+            "longitude": 2.0,
         }
     ]
     query = rendered(cursor.execute.call_args.args[0])
+    assert 'LEFT JOIN "test_schema"."country_coordinates" AS cc' in query
+    assert "cc.active IS TRUE" in query
     assert ("WHERE sc.active IS TRUE" in query) is active_only
 
 
@@ -209,6 +214,27 @@ def test_add_country_coordinates_requires_code(tables: DBTables) -> None:
     with pytest.raises(ValueError, match="country_code"):
         tables.add_country_coordinates(connection, coordinates(None))
     cursor.execute.assert_not_called()
+
+
+def test_add_country_coordinates_manually(tables: DBTables) -> None:
+    """Ручные координаты преобразуются в модель и записываются в таблицу."""
+
+    connection, cursor = mock_connection()
+
+    tables.add_country_coordinates_manually(
+        connection,
+        " fr ",
+        46.0,
+        2.0,
+        41.0,
+        51.0,
+        -5.0,
+        10.0,
+    )
+
+    statement, parameters = cursor.execute.call_args.args
+    assert 'INSERT INTO "test_schema"."country_coordinates"' in rendered(statement)
+    assert parameters == ("FR", 46.0, 2.0, 51.0, 41.0, 10.0, -5.0)
 
 
 @pytest.mark.parametrize(
@@ -299,6 +325,16 @@ def test_get_aircraft(tables: DBTables) -> None:
     assert rendered(cursor.execute.call_args.args[0]).endswith(" ORDER BY icao24")
 
 
+def test_clear_aircrafts(tables: DBTables) -> None:
+    """Очистка aircrafts использует CASCADE для зависимой таблицы."""
+
+    connection, cursor = mock_connection()
+
+    tables.clear_aircrafts(connection)
+
+    assert rendered(cursor.execute.call_args.args[0]) == ('TRUNCATE TABLE "test_schema"."aircrafts" CASCADE')
+
+
 def test_add_single_aircraft(tables: DBTables) -> None:
     """Один самолёт записывается с JSON-представлением сенсоров."""
 
@@ -310,7 +346,7 @@ def test_add_single_aircraft(tables: DBTables) -> None:
     assert 'INSERT INTO "test_schema"."aircrafts"' in rendered(statement)
     assert "ON CONFLICT (icao24) DO UPDATE" in rendered(statement)
     assert len(rows) == 1
-    assert rows[0][2] == "FR"
+    assert rows[0][2] == "France"
     assert rows[0][12].adapted == [1, 2]
 
 
@@ -324,6 +360,33 @@ def test_add_aircraft_sequence_without_sensors(tables: DBTables) -> None:
     _, rows = cursor.executemany.call_args.args
     assert len(rows) == 1
     assert rows[0][12] is None
+
+
+@pytest.mark.parametrize("missing_field", ["icao24", "last_contact", "longitude", "latitude"])
+def test_add_aircraft_skips_incomplete_records(tables: DBTables, missing_field: str) -> None:
+    """Самолёты без обязательных полей не передаются в PostgreSQL."""
+
+    aircraft = aircraft_state()
+    object.__setattr__(aircraft, missing_field, "" if missing_field == "icao24" else None)
+    connection, cursor = mock_connection()
+
+    tables.add_aircraft(connection, aircraft)
+
+    cursor.executemany.assert_not_called()
+
+
+def test_add_aircraft_keeps_complete_records(tables: DBTables) -> None:
+    """Неполные записи не мешают загрузке остальных самолётов."""
+
+    incomplete = replace(aircraft_state(), longitude=None)
+    complete = aircraft_state(icao24="def456", origin_country="Germany")
+    connection, cursor = mock_connection()
+
+    tables.add_aircraft(connection, [incomplete, complete])
+
+    _, rows = cursor.executemany.call_args.args
+    assert len(rows) == 1
+    assert rows[0][0] == "def456"
 
 
 @pytest.mark.parametrize(
@@ -344,11 +407,24 @@ def test_aircraft_to_row_requires_database_fields(
         DBTables._aircraft_to_row(aircraft)
 
 
-def test_aircraft_to_row_rejects_unknown_country() -> None:
-    """Неизвестная страна происхождения отклоняется."""
+def test_aircraft_to_row_keeps_origin_country() -> None:
+    """Название страны происхождения сохраняется без преобразования."""
 
-    with pytest.raises(ValueError, match="Неизвестная страна"):
-        DBTables._aircraft_to_row(aircraft_state(origin_country="Unknownland"))
+    row = DBTables._aircraft_to_row(aircraft_state(origin_country="Unknownland"))
+
+    assert row[2] == "Unknownland"
+
+
+def test_clear_selected_aircrafts(tables: DBTables) -> None:
+    """Таблица выбранных самолётов очищается отдельным методом."""
+
+    connection, cursor = mock_connection()
+
+    tables.clear_selected_aircrafts(connection)
+
+    assert rendered(cursor.execute.call_args.args[0]) == (
+        'TRUNCATE TABLE "test_schema"."selected_aircrafts" RESTART IDENTITY'
+    )
 
 
 def test_add_selected_aircraft(tables: DBTables) -> None:

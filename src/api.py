@@ -32,6 +32,8 @@ class AbstractAPIClient(ABC):
     """
 
     def __init__(self, base_url: str, timeout: float = 30.0) -> None:
+        """Инициализировать API-клиент базовым URL и тайм-аутом запроса."""
+
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
 
@@ -45,6 +47,16 @@ class AbstractAPIClient(ABC):
         params: Mapping[str, str | int] | None = None,
         headers: dict[str, str] | None = None,
     ) -> Any:
+        """Выполнить GET-запрос и вернуть разобранный JSON-ответ.
+
+        Args:
+            path: путь относительно ``base_url``.
+            params: необязательные параметры строки запроса.
+            headers: необязательные HTTP-заголовки.
+
+        Raises:
+            APIError: если сервер недоступен, вернул ошибку или некорректный JSON.
+        """
 
         url = f"{self.base_url}/{path.lstrip('/')}"
         if params:
@@ -66,8 +78,8 @@ class AbstractCountryAPI(AbstractAPIClient):
     """Абстрактный API-клиент для получения координат и границ стран."""
 
     @abstractmethod
-    def get_data(self, country_name: str) -> CountryCoordinates:
-        """Получить координаты и границы страны по её названию."""
+    def get_data(self, alpha_2: str) -> CountryCoordinates:
+        """Получить координаты и границы страны по коду ISO alpha-2."""
 
 
 class AbstractAircraftAPI(AbstractAPIClient):
@@ -91,7 +103,7 @@ class NominatimAPI(AbstractCountryAPI):
     Methods:
           __init__(): конструктор создаёт и настраивает клиент Nominatim
           connect(): проверяет доступность Nominatim
-          get_data(): главный публичный метод класса, получает название страны и возвращает объект CountryCoordinates
+          get_data(): главный публичный метод класса, получает alpha_2 и возвращает объект CountryCoordinates
           _request(): внутренний метод Nominatim, который: ограничивает частоту запросов,
             добавляет User-Agent, вызывает общий _request_json()
     """
@@ -102,52 +114,44 @@ class NominatimAPI(AbstractCountryAPI):
         user_agent: str = "coursework-2-airspace/1.0",
         timeout: float = 30.0,
     ) -> None:
+        """Инициализировать клиент Nominatim и локальный кэш стран."""
+
         super().__init__(base_url, timeout)
         self.user_agent = user_agent
         self._last_request_time = 0.0
         self._cache: dict[str, CountryCoordinates] = {}
 
     def connect(self) -> bool:
+        """Проверить доступность Nominatim через служебный endpoint статуса."""
+
         response = self._request("status", {"format": "json"})
         return isinstance(response, dict) and response.get("status") == 0
 
-    def get_data(self, country_name: str) -> CountryCoordinates:
-        country_name = country_name.strip()
-        if not country_name:
-            raise ValueError("Название страны не может быть пустым")
+    def get_data(self, alpha_2: str) -> CountryCoordinates:
+        """Получить координаты и прямоугольные границы страны по ISO alpha-2."""
 
-        cache_key = country_name.casefold()
+        alpha_2 = alpha_2.strip().upper()
+        if len(alpha_2) != 2 or not alpha_2.isalpha() or not alpha_2.isascii():
+            raise ValueError("alpha_2 должен содержать две латинские буквы")
+
+        cache_key = alpha_2
         if cache_key in self._cache:
             return self._cache[cache_key]
 
         response = self._request(
             "search",
             {
-                "country": country_name,
+                "q": alpha_2,
+                "countrycodes": alpha_2.lower(),
                 "format": "jsonv2",
                 "limit": "1",
                 "addressdetails": "1",
-                "featureType": "country",
+                "featuretype": "country",
                 "accept-language": "ru,en",
             },
         )
-        # Структурированный параметр country не всегда находит локализованные
-        # названия (например, «Швейцария»), поэтому повторяем поиск в свободной
-        # форме. featureType по-прежнему ограничивает результат страной.
-        if not isinstance(response, list) or not response:
-            response = self._request(
-                "search",
-                {
-                    "q": country_name,
-                    "format": "jsonv2",
-                    "limit": "1",
-                    "addressdetails": "1",
-                    "featureType": "country",
-                    "accept-language": "ru,en",
-                },
-            )
         if not isinstance(response, list) or not response or not isinstance(response[0], dict):
-            raise APIError(f"Страна не найдена: {country_name}")
+            raise APIError(f"Страна не найдена: {alpha_2}")
 
         item = response[0]
         bounding_box = item.get("boundingbox")
@@ -158,7 +162,7 @@ class NominatimAPI(AbstractCountryAPI):
             address = item.get("address", {})
             country_code = address.get("country_code") if isinstance(address, dict) else None
             country = CountryCoordinates(
-                name=str(item.get("display_name", country_name)),
+                name=str(item.get("display_name", alpha_2)),
                 country_code=country_code.upper() if isinstance(country_code, str) else None,
                 latitude=float(item["lat"]),
                 longitude=float(item["lon"]),
@@ -176,6 +180,8 @@ class NominatimAPI(AbstractCountryAPI):
         return country
 
     def _request(self, path: str, params: dict[str, str]) -> Any:
+        """Выполнить запрос к Nominatim с User-Agent и ограничением частоты."""
+
         passed = time.monotonic() - self._last_request_time
         if passed < 1.0:
             time.sleep(1.0 - passed)
@@ -201,9 +207,13 @@ class OpenSkyAPI(AbstractAircraftAPI):
     """
 
     def __init__(self, base_url: str = "https://opensky-network.org/api", timeout: float = 30.0) -> None:
+        """Инициализировать клиент OpenSky базовым URL и тайм-аутом."""
+
         super().__init__(base_url, timeout)
 
     def connect(self) -> bool:
+        """Подтвердить готовность анонимного клиента OpenSky к запросам."""
+
         # OpenSky разрешает анонимные запросы, поэтому отдельная авторизация не нужна.
         return True
 
@@ -231,6 +241,8 @@ class OpenSkyAPI(AbstractAircraftAPI):
 
     @staticmethod
     def _parse_aircraft(item: Any) -> AircraftState | None:
+        """Преобразовать массив состояния OpenSky в модель воздушного судна."""
+
         if not isinstance(item, list) or len(item) < 17:
             return None
         if not isinstance(item[0], str) or not isinstance(item[2], str):
@@ -264,6 +276,8 @@ class OpenSkyAPI(AbstractAircraftAPI):
 
     @staticmethod
     def _to_float(value: Any) -> float | None:
+        """Преобразовать значение в ``float`` или вернуть ``None`` при ошибке."""
+
         if value is None or isinstance(value, bool):
             return None
         try:
@@ -273,6 +287,8 @@ class OpenSkyAPI(AbstractAircraftAPI):
 
     @staticmethod
     def _to_int(value: Any) -> int | None:
+        """Преобразовать значение в ``int`` или вернуть ``None`` при ошибке."""
+
         if value is None or isinstance(value, bool):
             return None
         try:
@@ -282,6 +298,8 @@ class OpenSkyAPI(AbstractAircraftAPI):
 
     @staticmethod
     def _to_int_list(value: Any) -> list[int] | None:
+        """Преобразовать список значений в список целых чисел."""
+
         if not isinstance(value, list):
             return None
         try:

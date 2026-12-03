@@ -23,15 +23,21 @@ class BoundingBox:
     east: float
 
     def __post_init__(self) -> None:
+        """Проверить допустимость и взаимное расположение границ."""
+
         if not -90 <= self.south <= self.north <= 90:
             raise ValueError("Некорректные границы широты")
         if not -180 <= self.west <= self.east <= 180:
             raise ValueError("Некорректные границы долготы")
 
     def contains(self, latitude: float, longitude: float) -> bool:
+        """Проверить, находится ли точка внутри прямоугольных границ."""
+
         return self.south <= latitude <= self.north and self.west <= longitude <= self.east
 
     def to_query_params(self) -> dict[str, str]:
+        """Преобразовать границы в параметры географического API-запроса."""
+
         return {
             "lamin": str(self.south),
             "lamax": str(self.north),
@@ -97,6 +103,8 @@ class PyCountryData:
 
     @staticmethod
     def _required_text(name: str, value: object) -> str:
+        """Проверить обязательное текстовое поле страны и удалить пробелы."""
+
         if not isinstance(value, str):
             raise TypeError(f"{name} должен иметь тип str")
         value = value.strip()
@@ -106,6 +114,8 @@ class PyCountryData:
 
     @classmethod
     def _country_code(cls, name: str, value: object, length: int) -> str:
+        """Нормализовать и проверить буквенный код страны заданной длины."""
+
         code = cls._required_text(name, value).upper()
         if len(code) != length or not code.isalpha() or not code.isascii():
             raise ValueError(f"{name} должен содержать {length} латинские буквы")
@@ -113,6 +123,8 @@ class PyCountryData:
 
     @staticmethod
     def _optional_text(name: str, value: object) -> str | None:
+        """Нормализовать необязательное текстовое поле страны."""
+
         if value is None:
             return None
         if not isinstance(value, str):
@@ -287,6 +299,8 @@ class AircraftState:
 
     @staticmethod
     def _required_text(name: str, value: object) -> str:
+        """Проверить обязательное текстовое поле самолёта и удалить пробелы."""
+
         if not isinstance(value, str):
             raise TypeError(f"{name} должен иметь тип str")
         value = value.strip()
@@ -296,6 +310,8 @@ class AircraftState:
 
     @staticmethod
     def _optional_text(name: str, value: object) -> str | None:
+        """Нормализовать необязательное текстовое поле самолёта."""
+
         if value is None:
             return None
         if not isinstance(value, str):
@@ -304,11 +320,15 @@ class AircraftState:
 
     @staticmethod
     def _validate_number(name: str, value: object) -> None:
+        """Проверить, что необязательное значение является числом, но не ``bool``."""
+
         if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
             raise TypeError(f"{name} должен быть числом или None")
 
     @staticmethod
     def _validate_integer(name: str, value: object) -> None:
+        """Проверить тип и неотрицательность необязательного целого значения."""
+
         if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
             raise TypeError(f"{name} должен иметь тип int или None")
         if isinstance(value, int) and value < 0:
@@ -316,10 +336,14 @@ class AircraftState:
 
     @staticmethod
     def _require_aircraft(value: object) -> "AircraftState":
+        """Проверить, что переданное значение является воздушным судном."""
+
         if not isinstance(value, AircraftState):
             raise TypeError("Можно сравнивать только объекты AircraftState")
         return value
 
     @staticmethod
     def _compare_values(first: float, second: float) -> int:
+        """Сравнить два числа и вернуть ``-1``, ``0`` или ``1``."""
+
         return (first > second) - (first < second)
