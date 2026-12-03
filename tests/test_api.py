@@ -92,7 +92,7 @@ def test_abstract_client_initialization_and_abstract_methods() -> None:
     assert client.timeout == 5
     assert client.connect()
     assert AbstractAPIClient.connect(client) is None  # type: ignore[func-returns-value]
-    assert AbstractCountryAPI.get_data(client, "France") is None  # type: ignore[arg-type, func-returns-value]
+    assert AbstractCountryAPI.get_data(client, "FR") is None  # type: ignore[arg-type, func-returns-value]
     assert AbstractAircraftAPI.get_data(client) is None  # type: ignore[arg-type, func-returns-value]
 
 
@@ -180,8 +180,8 @@ def test_nominatim_get_data_and_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     request = MagicMock(return_value=[nominatim_item()])
     monkeypatch.setattr(client, "_request", request)
 
-    first = client.get_data(" France ")
-    second = client.get_data("france")
+    first = client.get_data(" fr ")
+    second = client.get_data("FR")
 
     assert first is second
     assert first.name == "France"
@@ -189,22 +189,33 @@ def test_nominatim_get_data_and_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     assert first.latitude == 46.0
     assert first.longitude == 2.0
     assert first.bounding_box.south == 41.0
-    request.assert_called_once()
+    request.assert_called_once_with(
+        "search",
+        {
+            "q": "FR",
+            "countrycodes": "fr",
+            "format": "jsonv2",
+            "limit": "1",
+            "addressdetails": "1",
+            "featuretype": "country",
+            "accept-language": "ru,en",
+        },
+    )
 
 
-def test_nominatim_get_data_uses_fallback_search(monkeypatch: pytest.MonkeyPatch) -> None:
-    """После неудачного структурированного поиска выполняется свободный поиск."""
+def test_nominatim_get_data_uses_alpha_2_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Поиск ограничивается переданным двухбуквенным кодом страны."""
 
     client = NominatimAPI()
-    request = MagicMock(side_effect=[[], [nominatim_item()]])
+    request = MagicMock(return_value=[nominatim_item()])
     monkeypatch.setattr(client, "_request", request)
 
-    country = client.get_data("Франция")
+    country = client.get_data("FR")
 
     assert country.country_code == "FR"
-    assert request.call_count == 2
-    assert request.call_args_list[0].args[1]["country"] == "Франция"
-    assert request.call_args_list[1].args[1]["q"] == "Франция"
+    parameters = request.call_args.args[1]
+    assert parameters["q"] == "FR"
+    assert parameters["countrycodes"] == "fr"
 
 
 def test_nominatim_get_data_accepts_missing_address(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -219,36 +230,33 @@ def test_nominatim_get_data_accepts_missing_address(monkeypatch: pytest.MonkeyPa
     )
     monkeypatch.setattr(client, "_request", request)
 
-    without_address = client.get_data("First")
-    without_code = client.get_data("Second")
+    without_address = client.get_data("AA")
+    without_code = client.get_data("BB")
 
     assert without_address.country_code is None
     assert without_code.country_code is None
 
 
-def test_nominatim_get_data_rejects_empty_name() -> None:
-    """Пустое название страны отклоняется до запроса."""
+@pytest.mark.parametrize("alpha_2", ["", "F", "F1", "ЯЯ"])
+def test_nominatim_get_data_rejects_invalid_alpha_2(alpha_2: str) -> None:
+    """Код страны должен состоять из двух латинских букв."""
 
-    with pytest.raises(ValueError, match="не может быть пустым"):
-        NominatimAPI().get_data("   ")
+    with pytest.raises(ValueError, match="alpha_2"):
+        NominatimAPI().get_data(alpha_2)
 
 
-@pytest.mark.parametrize(
-    ("first_response", "second_response"),
-    [(None, None), ([], []), ([], ["not a table"])],
-)
+@pytest.mark.parametrize("response", [None, [], ["not a table"]])
 def test_nominatim_get_data_rejects_missing_country(
-    first_response: object,
-    second_response: object,
+    response: object,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Все варианты пустого или неверного результата дают ошибку поиска."""
 
     client = NominatimAPI()
-    monkeypatch.setattr(client, "_request", MagicMock(side_effect=[first_response, second_response]))
+    monkeypatch.setattr(client, "_request", MagicMock(return_value=response))
 
     with pytest.raises(APIError, match="Страна не найдена"):
-        client.get_data("Unknown")
+        client.get_data("ZZ")
 
 
 @pytest.mark.parametrize("bounding_box", [None, ["1", "2"]])
@@ -262,7 +270,7 @@ def test_nominatim_get_data_rejects_invalid_bounding_box(
     monkeypatch.setattr(client, "_request", MagicMock(return_value=[nominatim_item(boundingbox=bounding_box)]))
 
     with pytest.raises(APIError, match="не вернул границы"):
-        client.get_data("France")
+        client.get_data("FR")
 
 
 @pytest.mark.parametrize(
@@ -283,7 +291,7 @@ def test_nominatim_get_data_rejects_invalid_coordinates(
     monkeypatch.setattr(client, "_request", MagicMock(return_value=[nominatim_item(**changes)]))
 
     with pytest.raises(APIError, match="некорректные координаты"):
-        client.get_data("France")
+        client.get_data("FR")
 
 
 def test_nominatim_get_data_rejects_missing_coordinate(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -295,7 +303,7 @@ def test_nominatim_get_data_rejects_missing_coordinate(monkeypatch: pytest.Monke
     monkeypatch.setattr(client, "_request", MagicMock(return_value=[item]))
 
     with pytest.raises(APIError, match="некорректные координаты"):
-        client.get_data("France")
+        client.get_data("FR")
 
 
 def test_nominatim_request_without_delay(monkeypatch: pytest.MonkeyPatch) -> None:
