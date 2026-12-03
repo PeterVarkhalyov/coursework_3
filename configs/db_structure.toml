@@ -36,8 +36,7 @@ name = "aircrafts"
 columns = [
     { name = "icao24",          data_type = "VARCHAR(255)",    nullable = false, primary_key = true },
     { name = "callsign",        data_type = "VARCHAR(255)",    nullable = true },
-    { name = "country",         data_type = "VARCHAR(2)",      nullable = false, references = { table = "public.countries", column = "alpha_2" } },
-    { name = "origin_country",  data_type = "VARCHAR(2)",      nullable = false, references = { table = "public.countries", column = "alpha_2" } },
+    { name = "origin_country",  data_type = "TEXT",            nullable = true },
     { name = "time_position",   data_type = "BIGINT",          nullable = true },
     { name = "last_contact",    data_type = "BIGINT",          nullable = false },
     { name = "longitude",       data_type = "NUMERIC(32,18)",  nullable = false },
@@ -58,6 +57,24 @@ columns = [
 indexes = []
 
 # ============================================================
+# Справочник обрабатываемых самолётов
+# ============================================================
+
+[[tables]]
+name = "selected_aircrafts"
+
+columns = [
+    { name = "id",         data_type = "SERIAL",       nullable = false, primary_key = true },
+    { name = "icao24",     data_type = "VARCHAR(255)", nullable = false, references = { table = "public.aircrafts", column = "icao24" } },
+    { name = "alpha_2",    data_type = "VARCHAR(2)",   nullable = false, references = { table = "public.countries", column = "alpha_2" } },
+    { name = "created_at", data_type = "TIMESTAMPTZ",  nullable = false, default = "CURRENT_TIMESTAMP" },
+]
+
+indexes = [
+    { name = "uq_selected_aircrafts", unique = true, columns = ["icao24", "alpha_2"] },
+]
+
+# ============================================================
 # Справочник обрабатываемых стран
 # ============================================================
 
@@ -67,6 +84,7 @@ name = "selected_countries"
 columns = [
     { name = "id",         data_type = "SERIAL",       nullable = false, primary_key = true },
     { name = "alpha_2",    data_type = "VARCHAR(2)",   nullable = false, references = { table = "public.countries", column = "alpha_2" } },
+    { name = "status",     data_type = "VARCHAR(255)", nullable = false, default = "'PENDING'" },
     { name = "active",     data_type = "BOOLEAN",      nullable = false, default = "TRUE" },
     { name = "created_at", data_type = "TIMESTAMPTZ",  nullable = false, default = "CURRENT_TIMESTAMP" },
 ]
@@ -117,11 +135,25 @@ BEGIN
             hashtextextended(NEW.alpha_2, 0)
         );
 
+        -- Предыдущая активная запись останавливается
         UPDATE public.selected_countries
-        SET active = FALSE
+        SET active = FALSE,
+            status = 'STOP'
         WHERE alpha_2 = NEW.alpha_2
           AND active IS TRUE
           AND id IS DISTINCT FROM NEW.id;
+
+        -- Определяем статус новой записи
+        IF EXISTS (
+            SELECT 1
+            FROM public.country_coordinates AS coordinates
+            WHERE coordinates.alpha_2 = NEW.alpha_2
+              AND coordinates.active IS TRUE
+        ) THEN
+            NEW.status := 'DONE';
+        END IF;
+    ELSE
+        NEW.status := 'STOP';
     END IF;
 
     RETURN NEW;
@@ -129,7 +161,7 @@ END;
 '''
 
 # ============================================================
-# Триггерная функция версионирования координат
+# Триггерная функция координат
 # ============================================================
 
 [[functions]]
